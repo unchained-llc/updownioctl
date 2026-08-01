@@ -5,7 +5,9 @@ A shell-based CLI to control [updown.io](https://updown.io/) monitors from your 
 ## Features
 
 - Stop all monitors
-- Resume all monitors
+- Start all monitors
+- Bulk actions update only monitors that actually need a state change
+- Exit status check (`check`): exit 1 if any monitor is in error
 - Select and stop multiple monitors in an interactive list
 - First-run API key setup
 - Environment override with `UPDOWN_API_KEY`
@@ -51,21 +53,23 @@ Run without installing:
 # Interactive action menu
 updownio
 
-# Stop selected monitors
+# Stop/start selected monitors
 updownio stop
+updownio start
 
-# Stop/resume all monitors
+# Stop/start all monitors
 updownio stop-all
-updownio resume-all
-updownio start-all   # alias of resume-all
+updownio start-all
+updownio check       # exit 1 if any monitor has errors
+updownio check --invert-exit  # reverse exit code (error=0, ok=1)
 
 # Bulk operations (run immediately)
 updownio stop-all
-updownio resume-all
+updownio start-all
 
 # Optional compatibility flags (accepted)
 updownio stop-all --yes
-updownio resume-all --non-interactive
+updownio start-all --non-interactive
 
 # Reconfigure API key
 updownio config

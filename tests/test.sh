@@ -24,13 +24,23 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 if [ "$method" = "GET" ]; then
-  cat > "$output" <<'JSON'
+  if [ "${MOCK_CHECK_FAIL:-0}" = "1" ]; then
+    cat > "$output" <<'JSON'
 [
-  {"token":"one1","url":"https://one.example","alias":"One","enabled":true},
-  {"token":"two2","url":"https://two.example","alias":"","enabled":false},
-  {"token":"three3","url":"https://three.example","alias":"Three","enabled":true}
+  {"token":"one1","url":"https://one.example","alias":"One","enabled":true,"down":true},
+  {"token":"two2","url":"https://two.example","alias":"","enabled":false,"down":false},
+  {"token":"three3","url":"https://three.example","alias":"Three","enabled":true,"down":false}
 ]
 JSON
+  else
+    cat > "$output" <<'JSON'
+[
+  {"token":"one1","url":"https://one.example","alias":"One","enabled":true,"down":false},
+  {"token":"two2","url":"https://two.example","alias":"","enabled":false,"down":false},
+  {"token":"three3","url":"https://three.example","alias":"Three","enabled":true,"down":false}
+]
+JSON
+  fi
 else
   printf '%s %s %s\n' "$method" "$url" "$data" >> "$MOCK_LOG"
   printf '{}\n' > "$output"
@@ -50,19 +60,40 @@ fail() {
 }
 
 output=$("$ROOT/bin/updownio" stop-all --yes)
-printf '%s' "$output" | grep -F '3 monitors updated.' >/dev/null || fail "stop-all output"
-[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "3" ] || fail "stop-all request count"
+printf '%s' "$output" | grep -F '2 monitors updated.' >/dev/null || fail "stop-all output"
+[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "2" ] || fail "stop-all request count"
 grep -F 'PUT https://mock.invalid/api/checks/one1 enabled=false' "$MOCK_LOG" >/dev/null || fail "one1 was not stopped"
 grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=false' "$MOCK_LOG" >/dev/null || fail "three3 was not stopped"
 
 : > "$MOCK_LOG"
-output=$("$ROOT/bin/updownio" resume-all --yes)
-printf '%s' "$output" | grep -F '3 monitors updated.' >/dev/null || fail "resume-all output"
-grep -F 'PUT https://mock.invalid/api/checks/one1 enabled=true' "$MOCK_LOG" >/dev/null || fail "one1 was not resumed"
-grep -F 'PUT https://mock.invalid/api/checks/two2 enabled=true' "$MOCK_LOG" >/dev/null || fail "two2 was not resumed"
-grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=true' "$MOCK_LOG" >/dev/null || fail "three3 was not resumed"
+output=$("$ROOT/bin/updownio" start-all --yes)
+printf '%s' "$output" | grep -F '3 monitors updated.' >/dev/null || fail "start-all output"
+[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "3" ] || fail "start-all request count"
+grep -F 'PUT https://mock.invalid/api/checks/one1 enabled=true' "$MOCK_LOG" >/dev/null || fail "one1 was not started"
+grep -F 'PUT https://mock.invalid/api/checks/two2 enabled=true' "$MOCK_LOG" >/dev/null || fail "two2 was not started"
+grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=true' "$MOCK_LOG" >/dev/null || fail "three3 was not started"
+
+output=$("$ROOT/bin/updownio" check)
+printf '%s' "$output" | grep -F 'No monitor errors (2 checked).' >/dev/null || fail "check output"
+
+if MOCK_CHECK_FAIL=1 "$ROOT/bin/updownio" check >/dev/null 2>&1; then
+  fail "check should fail when monitor is down"
+fi
+
+if "$ROOT/bin/updownio" check --invert-exit >/dev/null 2>&1; then
+  fail "check --invert-exit should fail when all monitors are healthy"
+fi
+
+if ! MOCK_CHECK_FAIL=1 "$ROOT/bin/updownio" check --invert-exit >/dev/null 2>&1; then
+  fail "check --invert-exit should succeed when monitor is down"
+fi
 
 "$ROOT/bin/updownio" --version | grep -F 'updownio 0.2.0' >/dev/null || fail "version"
-"$ROOT/bin/updownio" --help | grep -F 'updownio stop-all' >/dev/null || fail "help"
+"$ROOT/bin/updownio" --help | grep -F 'updownio start-all' >/dev/null || fail "help start-all"
+"$ROOT/bin/updownio" --help | grep -F 'updownio check' >/dev/null || fail "help"
+if "$ROOT/bin/updownio" resume-all >/dev/null 2>&1; then
+  fail "resume-all should be removed"
+fi
+"$ROOT/bin/updownio" --help | grep -F -- '--invert-exit' >/dev/null || fail "help invert-exit"
 
 printf 'OK\n'
