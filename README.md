@@ -88,10 +88,12 @@ updownio config
 | `k` / `↑` / `Ctrl-P` | Move up |
 | `j` / `↓` / `Ctrl-N` | Move down |
 | `Space` | Toggle selection |
+| `A` | Select all currently visible items |
 | `/` | Start incremental filter mode |
 | `Enter` | Run stop on selected monitors (or exit filter mode) |
 | `Backspace` | Delete a character in filter mode |
-| `Esc` / `q` | Cancel (or exit filter mode) |
+| `Esc` | Clear active filter (does not cancel selection screen) |
+| `q` | Cancel selection screen |
 
 ## First-run setup
 
