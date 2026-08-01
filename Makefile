@@ -5,13 +5,13 @@ BINDIR ?= $(PREFIX)/bin
 
 install:
 	install -d "$(DESTDIR)$(BINDIR)"
-	install -m 0755 bin/updownio "$(DESTDIR)$(BINDIR)/updownio"
+	install -m 0755 bin/updownioctl "$(DESTDIR)$(BINDIR)/updownioctl"
 
 uninstall:
-	rm -f "$(DESTDIR)$(BINDIR)/updownio"
+	rm -f "$(DESTDIR)$(BINDIR)/updownioctl"
 
 test:
 	sh tests/test.sh
 
 lint:
-	sh -n bin/updownio tests/test.sh
+	sh -n bin/updownioctl tests/test.sh

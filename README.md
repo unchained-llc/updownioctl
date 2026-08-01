@@ -1,6 +1,6 @@
 [English](README.md) | [日本語](README_ja.md)
 
-# updownio-cli
+# updownioctl
 
 A POSIX `sh` + `jq` CLI for controlling [updown.io](https://updown.io/) monitors.
 
@@ -27,7 +27,7 @@ A POSIX `sh` + `jq` CLI for controlling [updown.io](https://updown.io/) monitors
 make install
 ```
 
-Default install path: `/usr/local/bin/updownio`
+Default install path: `/usr/local/bin/updownioctl`
 
 Custom prefix:
 
@@ -38,38 +38,38 @@ make install PREFIX="$HOME/.local"
 Run without installing:
 
 ```sh
-./bin/updownio
+./bin/updownioctl
 ```
 
 ## Usage
 
 ```sh
 # Open interactive menu
-updownio
+updownioctl
 
 # Select monitors to stop/start (interactive)
-updownio stop
-updownio start
+updownioctl stop
+updownioctl start
 
 # Stop/start all monitors
-updownio stop-all
-updownio start-all
+updownioctl stop-all
+updownioctl start-all
 
 # Health check (enabled monitors only)
-updownio check
+updownioctl check
 
 # Invert check exit status (error=0, ok=1)
-updownio check --invert-exit
+updownioctl check --invert-exit
 
 # Reconfigure API key
-updownio config
+updownioctl config
 ```
 
 Compatibility flags (accepted):
 
 ```sh
-updownio stop-all --yes
-updownio start-all --non-interactive
+updownioctl stop-all --yes
+updownioctl start-all --non-interactive
 ```
 
 ## Interactive keys
@@ -94,7 +94,7 @@ updownio start-all --non-interactive
 
 ## Configuration
 
-If no API key exists, `updownio` prompts on first run.
+If no API key exists, `updownioctl` prompts on first run.
 
 API key page:
 
@@ -102,8 +102,8 @@ API key page:
 
 Saved config path:
 
-- macOS: `~/Library/Application Support/updownio/config`
-- Linux: `~/.config/updownio/config` (or `XDG_CONFIG_HOME` if set)
+- macOS: `~/Library/Application Support/updownioctl/config`
+- Linux: `~/.config/updownioctl/config` (or `XDG_CONFIG_HOME` if set)
 
 Permissions:
 
@@ -113,7 +113,7 @@ Permissions:
 Temporary key without saving:
 
 ```sh
-UPDOWN_API_KEY=your-api-key updownio
+UPDOWN_API_KEY=your-api-key updownioctl
 ```
 
 ## Environment variables

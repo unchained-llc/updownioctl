@@ -32,24 +32,24 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 
 new_temp() {
-  file=$(mktemp "${TMPDIR:-/tmp}/updownio.XXXXXX") || return 1
+  file=$(mktemp "${TMPDIR:-/tmp}/updownioctl.XXXXXX") || return 1
   TMP_FILES="$TMP_FILES $file"
   printf '%s' "$file"
 }
 
 usage() {
   cat <<'EOF'
-updownio - control updown.io monitors
+updownioctl - control updown.io monitors
 
 Usage:
-  updownio                           Open the action menu
-  updownio stop                      Select monitors to stop
-  updownio start                     Select monitors to start
-  updownio stop-all [--yes]          Stop all monitors
-  updownio start-all [--yes]         Start all monitors
-  updownio check                     Exit 1 if any monitor has errors, else 0
-  updownio config                    Configure the API key
-  updownio version                   Print the version
+  updownioctl                        Open the action menu
+  updownioctl stop                   Select monitors to stop
+  updownioctl start                  Select monitors to start
+  updownioctl stop-all [--yes]       Stop all monitors
+  updownioctl start-all [--yes]      Start all monitors
+  updownioctl check                  Exit 1 if any monitor has errors, else 0
+  updownioctl config                 Configure the API key
+  updownioctl version                Print the version
 
 Options:
   -y, --yes, --non-interactive       Skip confirmation for bulk actions
@@ -84,9 +84,9 @@ config_dir() {
   if [ -n "${UPDOWN_CONFIG_DIR:-}" ]; then
     printf '%s' "$UPDOWN_CONFIG_DIR"
   elif [ "$(uname -s)" = "Darwin" ]; then
-    printf '%s' "$HOME/Library/Application Support/updownio"
+    printf '%s' "$HOME/Library/Application Support/updownioctl"
   else
-    printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/updownio"
+    printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/updownioctl"
   fi
 }
 config_path() { printf '%s/config' "$(config_dir)"; }
@@ -581,7 +581,7 @@ main() {
         return 0
         ;;
       version|-v|--version)
-        say "updownio $VERSION"
+        say "updownioctl $VERSION"
         return 0
         ;;
       stop|start|stop-all|start-all|check|config)

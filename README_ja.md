@@ -1,6 +1,6 @@
 [English](README.md) | [日本語](README_ja.md)
 
-# updownio-cli
+# updownioctl
 
 [updown.io](https://updown.io/) の監視を操作する、POSIX `sh` + `jq` 製 CLI です。
 
@@ -27,7 +27,7 @@
 make install
 ```
 
-デフォルトインストール先: `/usr/local/bin/updownio`
+デフォルトインストール先: `/usr/local/bin/updownioctl`
 
 プレフィックスを変える場合:
 
@@ -38,38 +38,38 @@ make install PREFIX="$HOME/.local"
 インストールせずに実行:
 
 ```sh
-./bin/updownio
+./bin/updownioctl
 ```
 
 ## 使い方
 
 ```sh
 # 対話メニューを開く
-updownio
+updownioctl
 
 # モニターを選んで停止/開始（対話）
-updownio stop
-updownio start
+updownioctl stop
+updownioctl start
 
 # 全モニター停止/開始
-updownio stop-all
-updownio start-all
+updownioctl stop-all
+updownioctl start-all
 
 # ヘルスチェック（有効モニターのみ）
-updownio check
+updownioctl check
 
 # 終了コードを反転（error=0, ok=1）
-updownio check --invert-exit
+updownioctl check --invert-exit
 
 # APIキー再設定
-updownio config
+updownioctl config
 ```
 
 互換オプション（受け付けのみ）:
 
 ```sh
-updownio stop-all --yes
-updownio start-all --non-interactive
+updownioctl stop-all --yes
+updownioctl start-all --non-interactive
 ```
 
 ## キー操作
@@ -100,8 +100,8 @@ API キーが未設定の場合、初回実行時に入力を求めます。
 
 保存先:
 
-- macOS: `~/Library/Application Support/updownio/config`
-- Linux: `~/.config/updownio/config`（`XDG_CONFIG_HOME` 優先）
+- macOS: `~/Library/Application Support/updownioctl/config`
+- Linux: `~/.config/updownioctl/config`（`XDG_CONFIG_HOME` 優先）
 
 権限:
 
@@ -111,7 +111,7 @@ API キーが未設定の場合、初回実行時に入力を求めます。
 保存せずに一時的にキーを使う:
 
 ```sh
-UPDOWN_API_KEY=your-api-key updownio
+UPDOWN_API_KEY=your-api-key updownioctl
 ```
 
 ## 環境変数
