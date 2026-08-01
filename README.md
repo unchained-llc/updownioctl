@@ -76,7 +76,7 @@ updownioctl start-all --non-interactive
 
 ### Main menu
 
-- Press `1`..`4` to execute immediately (no Enter needed)
+- Press `1`..`5` to execute immediately (no Enter needed)
 
 ### Selection screen
 

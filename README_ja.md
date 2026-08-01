@@ -76,7 +76,7 @@ updownioctl start-all --non-interactive
 
 ### メインメニュー
 
-- `1`..`4` で即実行（Enter不要）
+- `1`..`5` で即実行（Enter不要）
 
 ### 選択画面
 

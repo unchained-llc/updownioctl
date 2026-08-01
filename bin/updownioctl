@@ -181,7 +181,7 @@ update_file() {
 
   result_dir=$(new_temp) || return 1
   rm -f "$result_dir"; mkdir "$result_dir" || return 1
-  printf '%s%s●%s  %s %d monitors in parallel %s%s(workers: %s)%s\n\n' \
+  printf '%s%s●%s  %s %d monitors in parallel %s%s(workers: %s)%s\n' \
     "$BOLD" "$CYAN" "$RESET" "$action" "$count" "$RESET" "$DIM" "$CONCURRENCY" "$RESET"
 
   running=0; index=0; tab=$(printf '\t')
@@ -543,7 +543,8 @@ choose_action() {
   printf '  %s2%s  %s▶%s Start all monitors\n' "$CYAN" "$RESET" "$GREEN" "$RESET"
   printf '  %s3%s  %s◉%s Select monitors to stop\n' "$CYAN" "$RESET" "$YELLOW" "$RESET"
   printf '  %s4%s  %s◉%s Select monitors to start\n' "$CYAN" "$RESET" "$YELLOW" "$RESET"
-  printf '  %s5%s    Cancel\n' "$CYAN" "$RESET"
+  printf '  %s5%s  %s●%s Check monitor errors (exit status)\n' "$CYAN" "$RESET" "$CYAN" "$RESET"
+  printf '  %s6%s    Cancel\n' "$CYAN" "$RESET"
   printf '%s────────────────────────────────────%s\n' "$DIM" "$RESET"
   printf '%s›%s ' "$CYAN" "$RESET"
   read_menu_key || return 1
@@ -559,6 +560,9 @@ choose_action() {
       ;;
     4)
       COMMAND=start
+      ;;
+    5)
+      COMMAND=check
       ;;
     *)
       COMMAND=cancel
