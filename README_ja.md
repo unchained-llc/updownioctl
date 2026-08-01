@@ -1,0 +1,140 @@
+[English](README.md) | [日本語](README_ja.md)
+
+# updownio-cli
+
+[updown.io](https://updown.io/) の監視を操作する、POSIX `sh` + `jq` 製 CLI です。
+
+## 機能
+
+- 全モニター停止: `stop-all`
+- 全モニター開始: `start-all`
+- 対話的に複数モニターを選択: `stop` / `start`
+- 一括更新は、状態変更が必要なモニターのみ実行
+- エラーチェック: `check`（有効なモニターに異常があれば `exit 1`）
+- 初回 API キー設定と安全なローカル保存
+- 並列更新（`UPDOWN_CONCURRENCY`）
+
+## 要件
+
+- POSIX 互換 `sh`
+- `curl`
+- `jq`
+- `awk`, `mktemp`, `stty`
+
+## インストール
+
+```sh
+make install
+```
+
+デフォルトインストール先: `/usr/local/bin/updownio`
+
+プレフィックスを変える場合:
+
+```sh
+make install PREFIX="$HOME/.local"
+```
+
+インストールせずに実行:
+
+```sh
+./bin/updownio
+```
+
+## 使い方
+
+```sh
+# 対話メニューを開く
+updownio
+
+# モニターを選んで停止/開始（対話）
+updownio stop
+updownio start
+
+# 全モニター停止/開始
+updownio stop-all
+updownio start-all
+
+# ヘルスチェック（有効モニターのみ）
+updownio check
+
+# 終了コードを反転（error=0, ok=1）
+updownio check --invert-exit
+
+# APIキー再設定
+updownio config
+```
+
+互換オプション（受け付けのみ）:
+
+```sh
+updownio stop-all --yes
+updownio start-all --non-interactive
+```
+
+## キー操作
+
+### メインメニュー
+
+- `1`..`4` で即実行（Enter不要）
+
+### 選択画面
+
+| キー | 動作 |
+|---|---|
+| `k` / `↑` / `Ctrl-P` | 上に移動 |
+| `j` / `↓` / `Ctrl-N` | 下に移動 |
+| `Space` | 選択トグルして次の項目へ移動 |
+| `A` | 現在表示中の項目を全選択 |
+| `/` | フィルタ入力モード |
+| `Enter` | 選択項目で実行（またはフィルタ入力終了） |
+| `Backspace` | フィルタ入力中に1文字削除 |
+| `Esc` | フィルタ解除（選択画面は閉じない） |
+| `q` | 選択画面をキャンセル |
+
+## 設定
+
+API キーが未設定の場合、初回実行時に入力を求めます。
+
+- https://updown.io/settings/edit
+
+保存先:
+
+- macOS: `~/Library/Application Support/updownio/config`
+- Linux: `~/.config/updownio/config`（`XDG_CONFIG_HOME` 優先）
+
+権限:
+
+- 設定ディレクトリ: `0700`
+- 設定ファイル: `0600`
+
+保存せずに一時的にキーを使う:
+
+```sh
+UPDOWN_API_KEY=your-api-key updownio
+```
+
+## 環境変数
+
+- `UPDOWN_API_KEY`: 保存済みキーを上書き
+- `UPDOWN_CONFIG_DIR`: 設定ディレクトリを上書き
+- `UPDOWN_CONCURRENCY`: 一括更新の並列数（デフォルト `6`）
+- `NO_COLOR=1`: ANSIカラーを無効化
+
+## 開発
+
+```sh
+make lint
+make test
+```
+
+## API利用
+
+- `GET /api/checks`
+- `PUT /api/checks/:token`
+
+認証は `X-API-KEY` ヘッダを利用します。
+
+## License
+
+MIT
