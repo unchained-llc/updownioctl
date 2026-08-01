@@ -1,0 +1,475 @@
+#!/bin/sh
+
+set -u
+
+VERSION="0.2.0"
+API_BASE="${UPDOWN_API_BASE:-https://updown.io/api}"
+CONCURRENCY="${UPDOWN_CONCURRENCY:-6}"
+ASSUME_YES=false
+TMP_FILES=""
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  RESET=$(printf '\033[0m'); BOLD=$(printf '\033[1m'); DIM=$(printf '\033[2m')
+  RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m'); YELLOW=$(printf '\033[33m')
+  BLUE=$(printf '\033[34m'); CYAN=$(printf '\033[36m'); REVERSE=$(printf '\033[7m')
+else
+  RESET="" BOLD="" DIM="" RED="" GREEN="" YELLOW="" BLUE="" CYAN="" REVERSE=""
+fi
+
+say() { printf '%s\n' "$*"; }
+error() { printf '%s✗%s %s\n' "$RED" "$RESET" "$*" >&2; }
+success() { printf '%s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+info() { printf '%s›%s %s\n' "$CYAN" "$RESET" "$*"; }
+print_logo() { printf '%s%s◆ updown.io%s  %smonitor control%s\n' "$BOLD" "$GREEN" "$RESET" "$DIM" "$RESET"; }
+
+cleanup() {
+  if [ -n "$TMP_FILES" ]; then
+    # shellcheck disable=SC2086
+    rm -f $TMP_FILES
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+new_temp() {
+  file=$(mktemp "${TMPDIR:-/tmp}/updownio.XXXXXX") || return 1
+  TMP_FILES="$TMP_FILES $file"
+  printf '%s' "$file"
+}
+
+usage() {
+  cat <<'EOF'
+updownio - control updown.io monitors
+
+Usage:
+  updownio                           Open the action menu
+  updownio stop                      Select monitors to stop
+  updownio stop-all [--yes]          Stop all monitors
+  updownio resume-all [--yes]        Resume all monitors
+  updownio start-all [--yes]         Alias of resume-all
+  updownio config                    Configure the API key
+  updownio version                   Print the version
+
+Options:
+  -y, --yes, --non-interactive       Skip confirmation for bulk actions
+  -h, --help                         Show this help
+
+Environment:
+  UPDOWN_API_KEY                     API key (overrides saved config)
+  UPDOWN_CONFIG_DIR                  Override the config directory
+  UPDOWN_CONCURRENCY                 Parallel API requests (default: 6)
+  NO_COLOR                           Disable ANSI colors
+EOF
+}
+
+require_commands() {
+  missing=""
+  for command_name in curl jq awk stty mktemp; do
+    command -v "$command_name" >/dev/null 2>&1 || missing="$missing $command_name"
+  done
+  if [ -n "$missing" ]; then
+    error "Missing required commands:$missing"
+    return 1
+  fi
+  case "$CONCURRENCY" in
+    ''|*[!0-9]*|0) error "UPDOWN_CONCURRENCY must be a positive integer"; return 1 ;;
+  esac
+}
+
+config_dir() {
+  if [ -n "${UPDOWN_CONFIG_DIR:-}" ]; then
+    printf '%s' "$UPDOWN_CONFIG_DIR"
+  elif [ "$(uname -s)" = "Darwin" ]; then
+    printf '%s' "$HOME/Library/Application Support/updownio"
+  else
+    printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/updownio"
+  fi
+}
+config_path() { printf '%s/config' "$(config_dir)"; }
+
+load_api_key() {
+  if [ -n "${UPDOWN_API_KEY:-}" ]; then API_KEY=$UPDOWN_API_KEY; return 0; fi
+  path=$(config_path); API_KEY=""
+  if [ -r "$path" ]; then IFS= read -r API_KEY < "$path" || true; fi
+  [ -n "$API_KEY" ]
+}
+
+setup() {
+  force=${1:-false}
+  if [ -n "${UPDOWN_API_KEY:-}" ]; then
+    error "UPDOWN_API_KEY is set. Unset it before changing the saved configuration."
+    return 1
+  fi
+  print_logo; say ""
+  if [ "$force" = "true" ]; then
+    info "Reconfigure API key"
+  else
+    printf '%sInitial setup%s\n' "$BOLD" "$RESET"
+    say "A read-write updown.io API key is required."
+    printf '%shttps://updown.io/settings/edit%s\n\n' "$BLUE" "$RESET"
+  fi
+  printf 'API key: '
+  old_stty=""
+  if [ -t 0 ]; then old_stty=$(stty -g); stty -echo; fi
+  IFS= read -r key || true
+  if [ -n "$old_stty" ]; then stty "$old_stty"; fi
+  printf '\n'
+  if [ -z "$key" ]; then error "API key cannot be empty"; return 1; fi
+  dir=$(config_dir); path=$(config_path)
+  if ! (umask 077 && mkdir -p "$dir" && printf '%s\n' "$key" > "$path"); then
+    error "Could not save configuration: $path"; return 1
+  fi
+  chmod 700 "$dir" 2>/dev/null || true; chmod 600 "$path" 2>/dev/null || true
+  API_KEY=$key
+  success "Configuration saved"
+  printf '%s  %s%s\n' "$DIM" "$path" "$RESET"
+}
+
+api_request() {
+  method=$1; endpoint=$2; shift 2
+  response=$(new_temp) || return 1
+  status=$(curl --silent --show-error --compressed --output "$response" --write-out '%{http_code}' \
+    --request "$method" --header "X-API-KEY: $API_KEY" --header 'Accept: application/json' \
+    "$@" "$API_BASE$endpoint")
+  curl_status=$?
+  if [ "$curl_status" -ne 0 ]; then error "Could not connect to the updown.io API"; return 1; fi
+  case "$status" in
+    2??) cat "$response" ;;
+    *)
+      message=$(jq -r 'if type == "object" then (.error // tostring) else tostring end' "$response" 2>/dev/null || printf 'API request failed')
+      error "updown.io API: $message ($status)"; return 1 ;;
+  esac
+}
+
+list_checks() { api_request GET /checks; }
+set_enabled() { api_request PUT "/checks/$1" --data-urlencode "enabled=$2" >/dev/null; }
+
+checks_as_tsv() {
+  wanted=$1
+  jq -r --arg wanted "$wanted" '
+    .[] | select($wanted == "all" or (.enabled | tostring) == $wanted)
+    | [.token,
+       ((if (.alias // "") == "" then .url else .alias end) | gsub("[\\t\\r\\n]"; " ")),
+       ((.url // "") | gsub("[\\t\\r\\n]"; " "))] | @tsv'
+}
+
+fetch_filtered_checks() {
+  wanted=$1; output=$2; response=$(new_temp) || return 1
+  list_checks > "$response" || return 1
+  if ! checks_as_tsv "$wanted" < "$response" > "$output"; then
+    error "Could not parse the API response"; return 1
+  fi
+}
+
+run_update_job() {
+  token=$1; enabled=$2; name=$3; result_dir=$4; index=$5
+  if set_enabled "$token" "$enabled"; then
+    printf '%s\t%s\t%s\n' "$index" ok "$name" > "$result_dir/$index"
+  else
+    printf '%s\t%s\t%s\n' "$index" failed "$name" > "$result_dir/$index"
+  fi
+}
+
+update_file() {
+  file=$1; enabled=$2; action=$3
+  count=$(awk 'END { print NR + 0 }' "$file")
+  if [ "$count" -eq 0 ]; then info "No monitors need to be changed."; return 0; fi
+
+  result_dir=$(new_temp) || return 1
+  rm -f "$result_dir"; mkdir "$result_dir" || return 1
+  printf '%s%s●%s  %s %d monitors in parallel %s%s(workers: %s)%s\n\n' \
+    "$BOLD" "$CYAN" "$RESET" "$action" "$count" "$RESET" "$DIM" "$CONCURRENCY" "$RESET"
+
+  running=0; index=0; tab=$(printf '\t')
+  while IFS="$tab" read -r token name url; do
+    [ -n "$token" ] || continue
+    index=$((index + 1))
+    run_update_job "$token" "$enabled" "$name" "$result_dir" "$index" &
+    running=$((running + 1))
+    if [ "$running" -ge "$CONCURRENCY" ]; then wait; running=0; fi
+  done < "$file"
+  wait
+
+  failures=0
+  index=1
+  while [ "$index" -le "$count" ]; do
+    if [ ! -r "$result_dir/$index" ]; then
+      printf '  %s[%d/%d]%s %sunknown result%s\n' "$DIM" "$index" "$count" "$RED" "$RESET"
+      failures=$((failures + 1))
+    else
+      tab=$(printf '\t')
+      IFS="$tab" read -r item_index status name < "$result_dir/$index"
+      if [ "$status" = ok ]; then
+        printf '  %s[%d/%d]%s %-36s %sdone%s\n' "$DIM" "$index" "$count" "$RESET" "$name" "$GREEN" "$RESET"
+      else
+        printf '  %s[%d/%d]%s %-36s %sfailed%s\n' "$DIM" "$index" "$count" "$RESET" "$name" "$RED" "$RESET"
+        failures=$((failures + 1))
+      fi
+    fi
+    index=$((index + 1))
+  done
+  if [ "$failures" -ne 0 ]; then error "$failures/$count monitors failed"; return 1; fi
+  say ""; success "$count monitors updated."
+}
+
+stop_all() { file=$(new_temp) || return 1; fetch_filtered_checks all "$file" || return 1; update_file "$file" false "Stop"; }
+resume_all() { file=$(new_temp) || return 1; fetch_filtered_checks all "$file" || return 1; update_file "$file" true "Resume"; }
+
+terminal_width() {
+  if [ -r /dev/tty ]; then
+    size=$(stty size < /dev/tty 2>/dev/null || true)
+    cols=$(printf '%s' "$size" | awk '{ print $2 }')
+    case "$cols" in ''|*[!0-9]*) cols=100 ;; esac
+    if [ "$cols" -lt 60 ]; then cols=60; fi
+    printf '%s' "$cols"
+  else
+    printf '100'
+  fi
+}
+
+build_filtered_view() {
+  source_file=$1; query=$2; out_file=$3
+  if [ -z "$query" ]; then
+    cat "$source_file" > "$out_file"
+    return
+  fi
+  awk -F '\t' -v q="$query" '
+    BEGIN { ql = tolower(q) }
+    {
+      hay = tolower($1 " " $2 " " $3)
+      if (index(hay, ql) > 0) print
+    }' "$source_file" > "$out_file"
+}
+
+render_selector() {
+  file=$1; selected_file=$2; cursor=$3; total=$4; filter_query=$5; filter_mode=$6; visible_total=$7
+  width=$(terminal_width)
+  sep=$(printf '%*s' "$width" '' | tr ' ' '-')
+
+  printf '\033[H\033[2J'; print_logo
+  printf '\n%sSelect monitors to stop%s\n' "$BOLD" "$RESET"
+  printf '%sj/k · ↑↓ · Ctrl-P/N%s move  %sSpace%s toggle  %s/%s search  %sEnter%s run  %sq/Esc%s cancel\n' \
+    "$CYAN" "$RESET" "$CYAN" "$RESET" "$CYAN" "$RESET" "$CYAN" "$RESET" "$CYAN" "$RESET"
+  if [ "$filter_mode" = "true" ]; then
+    printf '%s SEARCH%s  %s/%s%s_%s  %s(type to filter, Enter/Esc to finish)%s\n' \
+      "$YELLOW" "$RESET" "$BOLD" "$filter_query" "$RESET" "$YELLOW" "$DIM" "$RESET"
+  elif [ -n "$filter_query" ]; then
+    printf '%s Filter:%s %s%s%s  %s(press / to edit)%s\n' "$YELLOW" "$RESET" "$BOLD" "$filter_query" "$RESET" "$DIM" "$RESET"
+  fi
+  printf '%s%s%s\n' "$DIM" "$sep" "$RESET"
+
+  awk -F '\t' -v cursor="$cursor" -v selected="$selected_file" -v width="$width" \
+    -v cyan="$CYAN" -v green="$GREEN" -v dim="$DIM" -v bold="$BOLD" -v reset="$RESET" '
+    function clip(s, n) {
+      if (n < 2) return s
+      if (length(s) <= n) return s
+      return substr(s, 1, n - 1) "…"
+    }
+    BEGIN {
+      while ((getline line < selected) > 0) chosen[line]=1
+      name_w = width - 8
+      url_w = width - 10
+      if (name_w < 18) name_w = 18
+      if (url_w < 18) url_w = 18
+    }
+    {
+      marker = chosen[$1] ? green "●" reset : dim "○" reset
+      pointer = (NR == cursor) ? cyan "❯" reset : " "
+      name = clip($2, name_w)
+      url  = clip($3, url_w)
+
+      if (NR == cursor) {
+        printf "%s %s %s%s%s\n", pointer, marker, bold, name, reset
+      } else {
+        printf "%s %s %s\n", pointer, marker, name
+      }
+      printf "    %s%s%s  %s%s%s\n", dim, url, reset, dim, $1, reset
+    }' "$file"
+
+  chosen_count=$(awk 'END { print NR + 0 }' "$selected_file")
+  printf '%s%s%s\n' "$DIM" "$sep" "$RESET"
+  printf '%s Selected %s%s %d%s / %d monitors   %sMatches%s %d\n' \
+    "$CYAN" "$RESET" "$BOLD" "$chosen_count" "$RESET" "$total" "$CYAN" "$RESET" "$visible_total"
+}
+
+read_key() {
+  KEY_TEXT=""
+  key=$(dd bs=1 count=1 2>/dev/null < /dev/tty) || return 1
+  if [ "$key" = "$(printf '\033')" ]; then
+    second=$(dd bs=1 count=1 2>/dev/null < /dev/tty || true)
+    if [ "$second" = "[" ]; then
+      third=$(dd bs=1 count=1 2>/dev/null < /dev/tty || true)
+      case "$third" in A) KEY=up ;; B) KEY=down ;; *) KEY=escape ;; esac
+    else
+      KEY=escape
+    fi
+  elif [ "$key" = "$(printf '\020')" ] || [ "$key" = k ]; then
+    KEY=up
+  elif [ "$key" = "$(printf '\016')" ] || [ "$key" = j ]; then
+    KEY=down
+  elif [ "$key" = "$(printf '\177')" ] || [ "$key" = "$(printf '\010')" ]; then
+    KEY=backspace
+  elif [ "$key" = " " ]; then
+    KEY=space
+    KEY_TEXT=" "
+  elif [ "$key" = / ]; then
+    KEY=filter
+    KEY_TEXT="/"
+  elif [ -z "$key" ]; then
+    KEY=enter
+  elif [ "$key" = q ]; then
+    KEY=escape
+  else
+    KEY=char
+    KEY_TEXT=$key
+  fi
+}
+
+toggle_selection() {
+  token=$1; selected_file=$2
+  if grep -F -x "$token" "$selected_file" >/dev/null 2>&1; then
+    next=$(new_temp) || return 1; grep -F -x -v "$token" "$selected_file" > "$next" || true; cat "$next" > "$selected_file"
+  else printf '%s\n' "$token" >> "$selected_file"; fi
+}
+
+select_checks() {
+  source_file=$1; output=$2
+  if [ ! -r /dev/tty ] || [ ! -w /dev/tty ]; then error "The selection UI requires a terminal"; return 1; fi
+  total_all=$(awk 'END { print NR + 0 }' "$source_file")
+  if [ "$total_all" -eq 0 ]; then info "There are no running monitors."; return 2; fi
+
+  selected=$(new_temp) || return 1; : > "$selected"
+  visible=$(new_temp) || return 1
+  filter_query=""
+  filter_mode=false
+  build_filtered_view "$source_file" "$filter_query" "$visible"
+  total=$(awk 'END { print NR + 0 }' "$visible")
+  cursor=1
+
+  old_stty=$(stty -g < /dev/tty) || return 1
+  stty -echo -icanon min 1 time 0 < /dev/tty
+  while :; do
+    render_selector "$visible" "$selected" "$cursor" "$total_all" "$filter_query" "$filter_mode" "$total" > /dev/tty
+    read_key || { stty "$old_stty" < /dev/tty; return 1; }
+
+    if [ "$filter_mode" = "true" ]; then
+      case "$KEY" in
+        enter|escape)
+          filter_mode=false
+          ;;
+        backspace)
+          filter_query=${filter_query%?}
+          build_filtered_view "$source_file" "$filter_query" "$visible"
+          total=$(awk 'END { print NR + 0 }' "$visible")
+          if [ "$total" -eq 0 ]; then cursor=1
+          elif [ "$cursor" -gt "$total" ]; then cursor=$total
+          fi
+          ;;
+        space|char|filter)
+          filter_query="$filter_query$KEY_TEXT"
+          build_filtered_view "$source_file" "$filter_query" "$visible"
+          total=$(awk 'END { print NR + 0 }' "$visible")
+          if [ "$total" -eq 0 ]; then cursor=1
+          elif [ "$cursor" -gt "$total" ]; then cursor=$total
+          fi
+          ;;
+      esac
+      continue
+    fi
+
+    case "$KEY" in
+      up)
+        if [ "$total" -gt 0 ]; then
+          if [ "$cursor" -gt 1 ]; then cursor=$((cursor - 1)); else cursor=$total; fi
+        fi
+        ;;
+      down)
+        if [ "$total" -gt 0 ]; then
+          if [ "$cursor" -lt "$total" ]; then cursor=$((cursor + 1)); else cursor=1; fi
+        fi
+        ;;
+      space)
+        if [ "$total" -gt 0 ]; then
+          token=$(awk -F '\t' -v line="$cursor" 'NR == line { print $1 }' "$visible")
+          toggle_selection "$token" "$selected" || { stty "$old_stty" < /dev/tty; return 1; }
+        fi
+        ;;
+      filter)
+        filter_mode=true
+        ;;
+      enter)
+        if [ -s "$selected" ]; then break; fi
+        ;;
+      escape)
+        stty "$old_stty" < /dev/tty
+        printf '\033[H\033[2J' > /dev/tty
+        return 2
+        ;;
+    esac
+  done
+  stty "$old_stty" < /dev/tty
+  printf '\033[H\033[2J' > /dev/tty
+  awk -F '\t' -v selected="$selected" 'BEGIN { while ((getline line < selected) > 0) chosen[line]=1 } chosen[$1] { print }' "$source_file" > "$output"
+}
+
+stop_selected() {
+  available=$(new_temp) || return 1; chosen=$(new_temp) || return 1
+  fetch_filtered_checks true "$available" || return 1
+  select_checks "$available" "$chosen"; result=$?
+  case "$result" in
+    0) old_yes=$ASSUME_YES; ASSUME_YES=true; update_file "$chosen" false "Stop"; result=$?; ASSUME_YES=$old_yes; return "$result" ;;
+    2) info "Cancelled" ;;
+    *) return "$result" ;;
+  esac
+}
+
+read_menu_key() {
+  if [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    old_stty=$(stty -g < /dev/tty) || return 1
+    stty -echo -icanon min 1 time 0 < /dev/tty
+    MENU_KEY=$(dd bs=1 count=1 2>/dev/null < /dev/tty || true)
+    stty "$old_stty" < /dev/tty
+    printf '%s\n' "$MENU_KEY" > /dev/tty
+  else
+    IFS= read -r MENU_KEY || true
+  fi
+}
+
+choose_action() {
+  print_logo; say ""
+  printf '%sChoose an action%s  %sPress a number to continue%s\n' "$BOLD" "$RESET" "$DIM" "$RESET"
+  printf '%s────────────────────────────────────%s\n' "$DIM" "$RESET"
+  printf '  %s1%s  %s■%s Stop all monitors\n' "$CYAN" "$RESET" "$RED" "$RESET"
+  printf '  %s2%s  %s▶%s Resume all monitors\n' "$CYAN" "$RESET" "$GREEN" "$RESET"
+  printf '  %s3%s  %s◉%s Select monitors to stop\n' "$CYAN" "$RESET" "$YELLOW" "$RESET"
+  printf '  %s4%s    Cancel\n' "$CYAN" "$RESET"
+  printf '%s────────────────────────────────────%s\n' "$DIM" "$RESET"
+  printf '%s›%s ' "$CYAN" "$RESET"
+  read_menu_key || return 1
+  case "$MENU_KEY" in 1) COMMAND=stop-all ;; 2) COMMAND=resume-all ;; 3) COMMAND=stop ;; *) COMMAND=cancel ;; esac
+}
+
+main() {
+  command=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -y|--yes|--non-interactive) ASSUME_YES=true ;;
+      help|-h|--help) usage; return 0 ;;
+      version|-v|--version) say "updownio $VERSION"; return 0 ;;
+      stop|stop-all|resume-all|start-all|config) if [ -n "$command" ]; then error "Only one command may be specified"; return 1; fi; command=$1 ;;
+      *) usage; error "Unknown argument: $1"; return 1 ;;
+    esac
+    shift
+  done
+  require_commands || return 1
+  if [ "$command" = config ]; then setup true; return $?; fi
+  if ! load_api_key; then setup false || return 1; fi
+  if [ -z "$command" ]; then choose_action || return 1; command=$COMMAND; fi
+  case "$command" in
+    stop-all) stop_all ;;
+    resume-all|start-all) resume_all ;;
+    stop) stop_selected ;;
+    cancel) info "Cancelled" ;;
+  esac
+}
+
+main "$@"
