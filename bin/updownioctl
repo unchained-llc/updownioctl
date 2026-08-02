@@ -217,7 +217,7 @@ update_file() {
 }
 
 stop_all() { file=$(new_temp) || return 1; fetch_filtered_checks true "$file" || return 1; update_file "$file" false "Stop"; }
-start_all() { file=$(new_temp) || return 1; fetch_filtered_checks all "$file" || return 1; update_file "$file" true "Start"; }
+start_all() { file=$(new_temp) || return 1; fetch_filtered_checks false "$file" || return 1; update_file "$file" true "Start"; }
 
 check_errors() {
   response=$(new_temp) || return 1

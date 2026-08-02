@@ -67,11 +67,15 @@ grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=false' "$MOCK_LOG" >
 
 : > "$MOCK_LOG"
 output=$("$ROOT/bin/updownioctl" start-all --yes)
-printf '%s' "$output" | grep -F '3 monitors updated.' >/dev/null || fail "start-all output"
-[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "3" ] || fail "start-all request count"
-grep -F 'PUT https://mock.invalid/api/checks/one1 enabled=true' "$MOCK_LOG" >/dev/null || fail "one1 was not started"
+printf '%s' "$output" | grep -F '1 monitors updated.' >/dev/null || fail "start-all output"
+[ "$(wc -l < "$MOCK_LOG" | tr -d ' ')" = "1" ] || fail "start-all request count"
 grep -F 'PUT https://mock.invalid/api/checks/two2 enabled=true' "$MOCK_LOG" >/dev/null || fail "two2 was not started"
-grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=true' "$MOCK_LOG" >/dev/null || fail "three3 was not started"
+if grep -F 'PUT https://mock.invalid/api/checks/one1 enabled=true' "$MOCK_LOG" >/dev/null; then
+  fail "already enabled one1 should not be updated"
+fi
+if grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=true' "$MOCK_LOG" >/dev/null; then
+  fail "already enabled three3 should not be updated"
+fi
 
 output=$("$ROOT/bin/updownioctl" check)
 printf '%s' "$output" | grep -F 'No monitor errors (2 checked).' >/dev/null || fail "check output"
