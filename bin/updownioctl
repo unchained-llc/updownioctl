@@ -47,13 +47,14 @@ Usage:
   updownioctl start                  Select monitors to start
   updownioctl stop-all [--yes]       Stop all monitors
   updownioctl start-all [--yes]      Start all monitors
-  updownioctl check                  Exit 1 if any monitor has errors, else 0
+  updownioctl status                 Show whether all monitors are enabled
+  updownioctl health                 Exit 1 if any monitor has errors, else 0
   updownioctl config                 Configure the API key
   updownioctl version                Print the version
 
 Options:
   -y, --yes, --non-interactive       Skip confirmation for bulk actions
-  --invert-exit                      Invert exit status for check (error=0, ok=1)
+  --invert-exit                      Invert exit status for health (error=0, ok=1)
   -h, --help                         Show this help
 
 Environment:
@@ -218,6 +219,30 @@ update_file() {
 
 stop_all() { file=$(new_temp) || return 1; fetch_filtered_checks true "$file" || return 1; update_file "$file" false "Stop"; }
 start_all() { file=$(new_temp) || return 1; fetch_filtered_checks false "$file" || return 1; update_file "$file" true "Start"; }
+
+check_monitoring_state() {
+  response=$(new_temp) || return 1
+  list_checks > "$response" || return 1
+  if ! jq -e 'type == "array"' >/dev/null 2>&1 < "$response"; then
+    error "Could not parse the API response"
+    return 1
+  fi
+
+  total=$(jq 'length' "$response")
+  if [ "$total" -eq 0 ]; then
+    error "Could not determine monitoring state: no monitors found"
+    return 1
+  fi
+
+  enabled=$(jq '[.[] | select(.enabled == true)] | length' "$response")
+  if [ "$enabled" -eq "$total" ]; then
+    printf '%s✓%s All monitors are enabled (%d/%d).\n' "$GREEN" "$RESET" "$enabled" "$total"
+    return 0
+  fi
+
+  printf '%s✗%s Not all monitors are enabled (%d/%d enabled).\n' "$RED" "$RESET" "$enabled" "$total"
+  return 1
+}
 
 check_errors() {
   response=$(new_temp) || return 1
@@ -562,7 +587,7 @@ choose_action() {
       COMMAND=start
       ;;
     5)
-      COMMAND=check
+      COMMAND=health
       ;;
     *)
       COMMAND=cancel
@@ -588,7 +613,7 @@ main() {
         say "updownioctl $VERSION"
         return 0
         ;;
-      stop|start|stop-all|start-all|check|config)
+      stop|start|stop-all|start-all|status|health|config)
         if [ -n "$command" ]; then
           error "Only one command may be specified"
           return 1
@@ -618,7 +643,10 @@ main() {
     start-all)
       start_all
       ;;
-    check)
+    status)
+      check_monitoring_state
+      ;;
+    health)
       check_errors
       ;;
     stop)

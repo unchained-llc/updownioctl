@@ -10,7 +10,8 @@ A POSIX `sh` + `jq` CLI for controlling [updown.io](https://updown.io/) monitors
 - Start all monitors: `start-all`
 - Select multiple monitors interactively: `stop` / `start`
 - Bulk updates only modify monitors that actually need a state change
-- Error check command: `check` (`exit 1` if any enabled monitor is down/errored)
+- Monitoring state command for Homebridge: `status` (prints a status message and exits `0` when all monitors are enabled, otherwise exits `1`)
+- Error check command: `health` (`exit 1` if any enabled monitor is down/errored)
 - First-run API key setup and secure local config storage
 - Fast parallel updates (`UPDOWN_CONCURRENCY`)
 
@@ -55,11 +56,14 @@ updownioctl start
 updownioctl stop-all
 updownioctl start-all
 
+# Print monitoring state for Homebridge state_cmd
+updownioctl status
+
 # Health check (enabled monitors only)
-updownioctl check
+updownioctl health
 
 # Invert check exit status (error=0, ok=1)
-updownioctl check --invert-exit
+updownioctl health --invert-exit
 
 # Reconfigure API key
 updownioctl config

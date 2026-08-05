@@ -33,13 +33,23 @@ if [ "$method" = "GET" ]; then
 ]
 JSON
   else
-    cat > "$output" <<'JSON'
+    if [ "${MOCK_ALL_ENABLED:-0}" = "1" ]; then
+      cat > "$output" <<'JSON'
+[
+  {"token":"one1","url":"https://one.example","alias":"One","enabled":true,"down":false},
+  {"token":"two2","url":"https://two.example","alias":"","enabled":true,"down":false},
+  {"token":"three3","url":"https://three.example","alias":"Three","enabled":true,"down":false}
+]
+JSON
+    else
+      cat > "$output" <<'JSON'
 [
   {"token":"one1","url":"https://one.example","alias":"One","enabled":true,"down":false},
   {"token":"two2","url":"https://two.example","alias":"","enabled":false,"down":false},
   {"token":"three3","url":"https://three.example","alias":"Three","enabled":true,"down":false}
 ]
 JSON
+    fi
   fi
 else
   printf '%s %s %s\n' "$method" "$url" "$data" >> "$MOCK_LOG"
@@ -77,24 +87,28 @@ if grep -F 'PUT https://mock.invalid/api/checks/three3 enabled=true' "$MOCK_LOG"
   fail "already enabled three3 should not be updated"
 fi
 
-output=$("$ROOT/bin/updownioctl" check)
-printf '%s' "$output" | grep -F 'No monitor errors (2 checked).' >/dev/null || fail "check output"
+output=$("$ROOT/bin/updownioctl" status 2>&1) && fail "status should fail when a monitor is disabled"
+printf '%s' "$output" | grep -F 'Not all monitors are enabled (2/3 enabled).' >/dev/null || fail "status disabled output"
+MOCK_ALL_ENABLED=1 "$ROOT/bin/updownioctl" status >/dev/null || fail "status should succeed when all monitors are enabled"
 
-if MOCK_CHECK_FAIL=1 "$ROOT/bin/updownioctl" check >/dev/null 2>&1; then
-  fail "check should fail when monitor is down"
+output=$("$ROOT/bin/updownioctl" health)
+printf '%s' "$output" | grep -F 'No monitor errors (2 checked).' >/dev/null || fail "health output"
+
+if MOCK_CHECK_FAIL=1 "$ROOT/bin/updownioctl" health >/dev/null 2>&1; then
+  fail "health should fail when monitor is down"
 fi
 
-if "$ROOT/bin/updownioctl" check --invert-exit >/dev/null 2>&1; then
-  fail "check --invert-exit should fail when all monitors are healthy"
+if "$ROOT/bin/updownioctl" health --invert-exit >/dev/null 2>&1; then
+  fail "health --invert-exit should fail when all monitors are healthy"
 fi
 
-if ! MOCK_CHECK_FAIL=1 "$ROOT/bin/updownioctl" check --invert-exit >/dev/null 2>&1; then
-  fail "check --invert-exit should succeed when monitor is down"
+if ! MOCK_CHECK_FAIL=1 "$ROOT/bin/updownioctl" health --invert-exit >/dev/null 2>&1; then
+  fail "health --invert-exit should succeed when monitor is down"
 fi
 
 "$ROOT/bin/updownioctl" --version | grep -F 'updownioctl 0.2.0' >/dev/null || fail "version"
 "$ROOT/bin/updownioctl" --help | grep -F 'updownioctl start-all' >/dev/null || fail "help start-all"
-"$ROOT/bin/updownioctl" --help | grep -F 'updownioctl check' >/dev/null || fail "help"
+"$ROOT/bin/updownioctl" --help | grep -F 'updownioctl status' >/dev/null || fail "help status"
 if "$ROOT/bin/updownioctl" resume-all >/dev/null 2>&1; then
   fail "resume-all should be removed"
 fi

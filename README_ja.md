@@ -10,7 +10,8 @@
 - 全モニター開始: `start-all`
 - 対話的に複数モニターを選択: `stop` / `start`
 - 一括更新は、状態変更が必要なモニターのみ実行
-- エラーチェック: `check`（有効なモニターに異常があれば `exit 1`）
+- Homebridge 用の監視状態取得: `status`（全モニターが有効なら状態メッセージを表示して終了コード `0`、それ以外は終了コード `1`）
+- エラーチェック: `health`（有効なモニターに異常があれば `exit 1`）
 - 初回 API キー設定と安全なローカル保存
 - 並列更新（`UPDOWN_CONCURRENCY`）
 
@@ -55,11 +56,14 @@ updownioctl start
 updownioctl stop-all
 updownioctl start-all
 
+# Homebridge の state_cmd 用（true / false を出力）
+updownioctl status
+
 # ヘルスチェック（有効モニターのみ）
-updownioctl check
+updownioctl health
 
 # 終了コードを反転（error=0, ok=1）
-updownioctl check --invert-exit
+updownioctl health --invert-exit
 
 # APIキー再設定
 updownioctl config
