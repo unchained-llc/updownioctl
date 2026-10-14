@@ -569,7 +569,7 @@ choose_action() {
   printf '  %s3%s  %s◉%s Select monitors to stop\n' "$CYAN" "$RESET" "$YELLOW" "$RESET"
   printf '  %s4%s  %s◉%s Select monitors to start\n' "$CYAN" "$RESET" "$YELLOW" "$RESET"
   printf '  %s5%s  %s●%s Check monitor errors (exit status)\n' "$CYAN" "$RESET" "$CYAN" "$RESET"
-  printf '  %s6%s    Cancel\n' "$CYAN" "$RESET"
+  printf '  %s0%s    Cancel\n' "$CYAN" "$RESET"
   printf '%s────────────────────────────────────%s\n' "$DIM" "$RESET"
   printf '%s›%s ' "$CYAN" "$RESET"
   read_menu_key || return 1
