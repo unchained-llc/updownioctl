@@ -23,6 +23,12 @@ while [ "$#" -gt 0 ]; do
     *) url=$1; shift ;;
   esac
 done
+if [ "${MOCK_API_FAIL:-0}" = 1 ]; then exit 7; fi
+if [ "$method" = PUT ] && [ "${MOCK_UPDATE_FAIL:-0}" = 1 ]; then
+  printf '{"error":"update failed"}\n' > "$output"
+  printf '500'
+  exit 0
+fi
 if [ "$method" = "GET" ]; then
   if [ "${MOCK_CHECK_FAIL:-0}" = "1" ]; then
     cat > "$output" <<'JSON'
@@ -68,6 +74,17 @@ fail() {
   printf 'FAIL: %s\n' "$1" >&2
   exit 1
 }
+
+# Keep CLI temporary files separate from fixtures, including a path with spaces.
+export TMPDIR="$TMP/temp files"
+mkdir -p "$TMPDIR"
+assert_no_temp_files() {
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "CLI left temporary files behind"
+}
+for iteration in 1 2 3; do
+  "$ROOT/bin/updownioctl" health >/dev/null || fail "repeated health"
+  assert_no_temp_files
+done
 
 # Exercise the actual key decoder with file input instead of a terminal.
 (
@@ -132,6 +149,45 @@ if ! MOCK_CHECK_FAIL=1 "$ROOT/bin/updownioctl" health --invert-exit >/dev/null 2
   fail "health --invert-exit should succeed when monitor is down"
 fi
 
+if MOCK_API_FAIL=1 "$ROOT/bin/updownioctl" health >/dev/null 2>&1; then
+  fail "API connection failure must fail the command"
+fi
+assert_no_temp_files
+if MOCK_UPDATE_FAIL=1 "$ROOT/bin/updownioctl" stop-all --yes >/dev/null 2>&1; then
+  fail "parallel update failure must fail the command"
+fi
+assert_no_temp_files
+
+# Signals must preserve the exit code and wait for workers before cleanup.
+sed '$d' "$ROOT/bin/updownioctl" > "$TMP/functions.sh"
+export TEST_FUNCTIONS="$TMP/functions.sh" TEST_WORKER_DONE="$TMP/worker-done"
+cat > "$TMP/interrupted.sh" <<'EOF'
+#!/bin/sh
+. "$TEST_FUNCTIONS"
+load_api_key || exit 1
+initialize_temp_dir || exit 1
+result_dir=$(new_temp) || exit 1
+rm -f "$result_dir"
+mkdir "$result_dir" || exit 1
+(
+  trap - 0 HUP INT TERM
+  sleep 1
+  api_request GET /checks > "$result_dir/response" && : > "$TEST_WORKER_DONE"
+) &
+kill -s "$TEST_SIGNAL" "$$"
+exit 99
+EOF
+for signal_case in 'HUP 129' 'INT 130' 'TERM 143'; do
+  export TEST_SIGNAL=${signal_case% *}
+  expected_rc=${signal_case#* }
+  rm -f "$TEST_WORKER_DONE"
+  command_rc=0
+  sh "$TMP/interrupted.sh" >/dev/null 2>&1 || command_rc=$?
+  [ "$command_rc" = "$expected_rc" ] || fail "$TEST_SIGNAL exit code"
+  [ -f "$TEST_WORKER_DONE" ] || fail "$TEST_SIGNAL removed a running worker's directory"
+  assert_no_temp_files
+done
+
 "$ROOT/bin/updownioctl" --version | grep -F 'updownioctl 0.2.0' >/dev/null || fail "version"
 "$ROOT/bin/updownioctl" --help | grep -F 'updownioctl start-all' >/dev/null || fail "help start-all"
 "$ROOT/bin/updownioctl" --help | grep -F 'updownioctl status' >/dev/null || fail "help status"
@@ -140,4 +196,19 @@ if "$ROOT/bin/updownioctl" resume-all >/dev/null 2>&1; then
 fi
 "$ROOT/bin/updownioctl" --help | grep -F -- '--invert-exit' >/dev/null || fail "help invert-exit"
 
+# Concurrent invocations must remove only their own directory.
+printf 'keep\n' > "$TMPDIR/unrelated"
+"$ROOT/bin/updownioctl" health >/dev/null &
+first_pid=$!
+"$ROOT/bin/updownioctl" health >/dev/null &
+second_pid=$!
+wait "$first_pid" || fail "first concurrent health"
+wait "$second_pid" || fail "second concurrent health"
+[ "$(cat "$TMPDIR/unrelated")" = keep ] || fail "removed unrelated temporary file"
+rm "$TMPDIR/unrelated"
+assert_no_temp_files
+if TMPDIR="$TMP/missing" "$ROOT/bin/updownioctl" health >/dev/null 2>&1; then
+  fail "temporary directory creation failure must fail the command"
+fi
+assert_no_temp_files
 printf 'OK\n'

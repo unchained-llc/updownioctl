@@ -7,7 +7,7 @@ API_BASE="${UPDOWN_API_BASE:-https://updown.io/api}"
 CONCURRENCY="${UPDOWN_CONCURRENCY:-6}"
 ASSUME_YES=false
 INVERT_EXIT=false
-TMP_FILES=""
+TMP_DIR=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
   RESET=$(printf '\033[0m'); BOLD=$(printf '\033[1m'); DIM=$(printf '\033[2m')
@@ -24,17 +24,30 @@ info() { printf '%s›%s %s\n' "$CYAN" "$RESET" "$*"; }
 print_logo() { printf '%s%s◆ updown.io%s  %smonitor control%s\n' "$BOLD" "$GREEN" "$RESET" "$DIM" "$RESET"; }
 
 cleanup() {
-  if [ -n "$TMP_FILES" ]; then
-    # shellcheck disable=SC2086
-    rm -f $TMP_FILES
+  cleanup_status=${1:-0}
+  trap - 0
+  trap '' HUP INT TERM
+  # Workers must finish writing before their temporary directory is removed.
+  wait
+  if [ -n "$TMP_DIR" ]; then
+    rm -rf "$TMP_DIR"
   fi
+  exit "$cleanup_status"
 }
-trap cleanup EXIT HUP INT TERM
+trap 'cleanup "$?"' 0
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+initialize_temp_dir() {
+  [ -z "$TMP_DIR" ] || return 0
+  # Initialize in the parent so command substitutions and workers share it.
+  TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/updownioctl.XXXXXX")
+}
 
 new_temp() {
-  file=$(mktemp "${TMPDIR:-/tmp}/updownioctl.XXXXXX") || return 1
-  TMP_FILES="$TMP_FILES $file"
-  printf '%s' "$file"
+  [ -n "$TMP_DIR" ] || return 1
+  mktemp "$TMP_DIR/tmp.XXXXXX"
 }
 
 usage() {
@@ -189,7 +202,7 @@ update_file() {
   while IFS="$tab" read -r token name url; do
     [ -n "$token" ] || continue
     index=$((index + 1))
-    run_update_job "$token" "$enabled" "$name" "$result_dir" "$index" &
+    (trap - 0 HUP INT TERM; run_update_job "$token" "$enabled" "$name" "$result_dir" "$index") &
     running=$((running + 1))
     if [ "$running" -ge "$CONCURRENCY" ]; then wait; running=0; fi
   done < "$file"
@@ -638,6 +651,8 @@ main() {
     choose_action || return 1
     command=$COMMAND
   fi
+
+  initialize_temp_dir || return 1
 
   case "$command" in
     stop-all)
